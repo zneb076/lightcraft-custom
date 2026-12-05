@@ -40,6 +40,13 @@ latest=${tag#v}; latest=${latest%-custom}
 installed=""
 if [ -f "$APP/Contents/Info.plist" ]; then
   installed=$(plutil -extract CFBundleShortVersionString raw "$APP/Contents/Info.plist" 2>/dev/null || true)
+  name=$(plutil -extract CFBundleName raw "$APP/Contents/Info.plist" 2>/dev/null || true)
+  # The official updater may have put plain LightCraft here: replace it with the (mz) build of the
+  # same version as soon as there is one (never with an older one, see below).
+  if [ -n "$installed" ] && [ "$name" != "LightCraft (mz)" ]; then
+    say "This is the official LightCraft $installed, not the (mz) build."
+    [ "$installed" = "$latest" ] && FORCE=1
+  fi
 fi
 if [ "$installed" = "$latest" ] && [ "$FORCE" = 0 ]; then
   say "LightCraft (mz) $installed is already the latest version."
