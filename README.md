@@ -30,7 +30,11 @@ A personal build of [LightCraft](https://github.com/storytold/lightcraft) (MIT /
 | ซื้อ Mac ใหม่ หรือลงเครื่องใหม่ | รันคำสั่งนี้ครั้งเดียว จะติดตั้งแอปและเปิดอัปเดตอัตโนมัติให้: `curl -fsSL https://raw.githubusercontent.com/zneb076/lightcraft-custom/main/install/update-mac.sh \| bash && curl -fsSL https://raw.githubusercontent.com/zneb076/lightcraft-custom/main/install/auto-update-mac.sh \| bash` |
 | อยากปิดการอัปเดตอัตโนมัติบน Mac | `curl -fsSL https://raw.githubusercontent.com/zneb076/lightcraft-custom/main/install/auto-update-mac.sh \| bash -s -- --off` |
 
+| เผลอกด **อัปเดตในแอป LightCraft ตัวทางการ** แล้วแอป (mz) กลายเป็นตัวทางการ (คลิกแล้วซูม, ชื่อไม่มี (mz)) | ไม่ต้องทำอะไร ระบบอัปเดตบน Mac จะรู้เองและติดตั้งตัว (mz) ทับให้ เมื่อ (mz) เวอร์ชันเดียวกันหรือใหม่กว่า build เสร็จ ถ้าอยากเร็ว รันคำสั่งอัปเดต Mac ด้านบน |
+
 ### ข้อควรระวัง
+
+- **อย่ากดอัปเดตในแอป LightCraft ตัวทางการ** ใช้รหัสแอปเดียวกับ (mz) ตัวอัปเดตของมันอาจไปติดตั้งทับ (mz) ได้ ส่วนปุ่มอัปเดตในแอป (mz) ปิดไว้แล้ว (ตั้งแต่ 0.22.0)
 
 - **อย่าอัปเดต LightCraft ตัวทางการก่อนตัว (mz)** ทั้งสองตัวใช้ catalog และ settings ชุดเดียวกัน ถ้าตัวทางการเวอร์ชันใหม่ไปอัปเกรด catalog ไปก่อน ตัว (mz) เวอร์ชันเก่าอาจเปิดไม่ได้ ง่ายที่สุดคือใช้แต่ตัว (mz)
 - **อย่าเปิดทั้งสองตัวพร้อมกัน**
