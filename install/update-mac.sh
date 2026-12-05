@@ -45,6 +45,13 @@ if [ "$installed" = "$latest" ] && [ "$FORCE" = 0 ]; then
   say "LightCraft (mz) $installed is already the latest version."
   exit 0
 fi
+# Never go back to an older version: a newer LightCraft may already have upgraded the catalog,
+# which an older one can't open. (Happens if the app updated itself, or a (mz) build is late.)
+newest=$(printf '%s\n%s\n' "$installed" "$latest" | sort -V | tail -1)
+if [ -n "$installed" ] && [ "$newest" = "$installed" ] && [ "$installed" != "$latest" ]; then
+  say "Installed $installed is newer than the latest (mz) build $latest; waiting for a newer (mz) build."
+  exit 0
+fi
 # the daily run doesn't install over an app you're using: it tells you and tries again next time
 if [ "$AUTO" = 1 ] && pgrep -f "$APP/Contents/MacOS/" >/dev/null; then
   say "$latest is available but LightCraft (mz) is open; will install next time"

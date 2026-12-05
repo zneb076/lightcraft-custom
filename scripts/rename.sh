@@ -22,10 +22,33 @@ edit() {
   echo "renamed in $file"
 }
 
+# edit_optional: the same, but a miss only warns (for cosmetic spots that may move)
+edit_optional() {
+  local file="$1" expr="$2" before
+  [ -f "$file" ] || { echo "::warning::$file is gone; skipped"; return 0; }
+  before=$(cksum <"$file")
+  perl -0pi -e "$expr" "$file"
+  if [ "$(cksum <"$file")" = "$before" ]; then echo "::warning::$file: nothing matched $expr"; else echo "renamed in $file"; fi
+}
+
 # --- in the app ----------------------------------------------------------------------------
-edit apps/lightcraft/src/main.rs           's/with_title\("LightCraft"\)/with_title("$ENV{NAME}")/'
+# (up to 0.21 the name was written out as "LightCraft"; from 0.22 it comes from channel::name())
+edit apps/lightcraft/src/main.rs           's/with_title\((?:"LightCraft"|lightcraft_ui_egui::channel::name\(\))\)/with_title("$ENV{NAME}")/'
 edit apps/lightcraft/src/native_menu.rs    's/Submenu::new\("LightCraft", true\)/Submenu::new("$ENV{NAME}", true)/'
-edit crates/ui-egui/src/dialogs.rs         's/RichText::new\("LightCraft"\)\.font/RichText::new("$ENV{NAME}").font/'
+edit crates/ui-egui/src/dialogs.rs         's/RichText::new\((?:"LightCraft"|crate::channel::name\(\))\)\.font/RichText::new("$ENV{NAME}").font/'
+edit_optional crates/ui-egui/src/app/frame.rs 's/(p\.file_name, )crate::channel::name\(\)\)/$1"$ENV{NAME}")/'
+
+# --- the app's own "Check for Updates" -------------------------------------------------------------
+# It would install the official LightCraft over this app (same bundle id), dropping our changes.
+# Turn it off the way the app already does for its Nightly builds; updates come from our releases.
+if [ -f crates/ui-egui/src/dialogs/updates_ui.rs ]; then
+  edit crates/ui-egui/src/dialogs/updates_ui.rs 's/if crate::channel::is_nightly\(\) \{/if CUSTOM_BUILD || crate::channel::is_nightly() {/g'
+  edit crates/ui-egui/src/dialogs/updates_ui.rs 's/"LightCraft Nightly is updated by the ArtCraft Launcher"/"$ENV{NAME} updates itself from github.com\/zneb076\/lightcraft-custom (see its README)"/'
+  printf '\n/// LightCraft (mz): the official update feed would replace this build, so it is off.\nconst CUSTOM_BUILD: bool = true;\n' >>crates/ui-egui/src/dialogs/updates_ui.rs
+else
+  echo "::error title=Updater moved::crates/ui-egui/src/dialogs/updates_ui.rs is gone; the built-in updater must be turned off again" >&2
+  exit 1
+fi
 # About also links to this repo's README (what's changed, how updates work), so it's easy to find later
 edit crates/ui-egui/src/dialogs.rs         's/(ui\.label\(egui::RichText::new\("\Q$ENV{NAME}\E"\)[^\n]*\n)/$1            ui.hyperlink_to("Custom build: what changed and how updates work", "https:\/\/github.com\/zneb076\/lightcraft-custom#readme");\n/'
 
