@@ -1,8 +1,67 @@
+diff --git a/crates/ui-egui/src/dialogs/frame.rs b/crates/ui-egui/src/dialogs/frame.rs
+index 11e0738..2668ebc 100644
+--- a/crates/ui-egui/src/dialogs/frame.rs
++++ b/crates/ui-egui/src/dialogs/frame.rs
+@@ -208,7 +208,8 @@ pub(super) fn choice_grid<V: PartialEq + Copy>(ui: &mut egui::Ui, label: &str, i
+ /// Dialogs that Return confirms with nothing focused (those with text fields confirm from the
+ /// field: `dialog_field`).
+ pub(super) fn return_confirms(dlg: &Dialog) -> bool {
+-    matches!(dlg, Dialog::CopySettings { .. } | Dialog::PasteSettings { .. })
++    // (mz) Delete Photos too: Return deletes (to Recently Deleted, which can be undone), Esc cancels
++    matches!(dlg, Dialog::CopySettings { .. } | Dialog::PasteSettings { .. } | Dialog::ConfirmDelete { .. })
+ }
+ 
+ /// A dialog's one text field: it takes the focus when the dialog opens, and opens with its text
+diff --git a/crates/ui-egui/src/docking.rs b/crates/ui-egui/src/docking.rs
+index 6ad752e..f579c94 100644
+--- a/crates/ui-egui/src/docking.rs
++++ b/crates/ui-egui/src/docking.rs
+@@ -435,13 +435,17 @@ pub fn show(app: &mut crate::LightcraftApp, ui: &mut egui::Ui) {
+             t.grid_bg
+         };
+         crate::panels::compare::prepare(app);
+-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(bg)).show(ui, |ui| match app.ui.view {
+-            crate::state::ViewMode::PhotoGrid | crate::state::ViewMode::SquareGrid => crate::panels::grid::show(app, ui),
+-            crate::state::ViewMode::Detail => crate::panels::detail::show(app, ui),
+-            crate::state::ViewMode::Compare => crate::panels::compare::show_compare(app, ui),
+-            crate::state::ViewMode::Survey => crate::panels::compare::show_survey(app, ui),
+-            crate::state::ViewMode::Reference => crate::panels::compare::show_reference(app, ui),
+-            crate::state::ViewMode::People => crate::panels::people::show(app, ui),
++        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(bg)).show(ui, |ui| {
++            match app.ui.view {
++                crate::state::ViewMode::PhotoGrid | crate::state::ViewMode::SquareGrid => crate::panels::grid::show(app, ui),
++                crate::state::ViewMode::Detail => crate::panels::detail::show(app, ui),
++                crate::state::ViewMode::Compare => crate::panels::compare::show_compare(app, ui),
++                crate::state::ViewMode::Survey => crate::panels::compare::show_survey(app, ui),
++                crate::state::ViewMode::Reference => crate::panels::compare::show_reference(app, ui),
++                crate::state::ViewMode::People => crate::panels::people::show(app, ui),
++            }
++            // the filmstrip's count, over the bottom right of the photo area (LightCraft (mz))
++            crate::panels::detail::paint_film_count(ui);
+         });
+     }
+ 
 diff --git a/crates/ui-egui/src/panels/detail.rs b/crates/ui-egui/src/panels/detail.rs
-index a86078b..406f7d4 100644
+index a86078b..9cf7661 100644
 --- a/crates/ui-egui/src/panels/detail.rs
 +++ b/crates/ui-egui/src/panels/detail.rs
-@@ -1383,7 +1383,18 @@ pub(crate) fn zoomed(img: Rect, canvas: Rect) -> bool {
+@@ -39,6 +39,7 @@ use filmstrip::film_label;
+ pub(crate) use filmstrip::film_spoken;
+ pub(crate) use filmstrip::filmstrip;
+ use filmstrip::navigator;
++pub(crate) use filmstrip::{note_navigator, paint_film_count};
+ pub use geometry::CanvasMap;
+ #[cfg(test)]
+ pub(crate) use geometry::focus_box;
+@@ -374,6 +375,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+     crate::space_hand::interact(app, ui, canvas, (main_area, img_rect), split.then(|| (areas[0], before_img)));
+     // drawn and hit-tested above the loupe and its tools: clicks on it pan
+     let nav = navigator(app, ui, canvas, img_rect, id);
++    note_navigator(ui.ctx(), nav);
+     // what is on screen isn't the render on its way (a stand-in, the last render after an edit,
+     // a magnified frame under its window): say so once that has lasted a moment
+     let coming = render_coming(app, shown, &windows, ViewMode { split, show_before, split_view });
+@@ -1383,7 +1385,18 @@ pub(crate) fn zoomed(img: Rect, canvas: Rect) -> bool {
  /// Fit ↔ the chosen click-zoom ratio at the clicked point, a drag pans when zoomed.
  pub(crate) fn click_zoom_and_pan(app: &mut LightcraftApp, resp: &egui::Response, img: Rect, canvas: Rect) {
      let zoomed = zoomed(img, canvas);
@@ -22,7 +81,7 @@ index a86078b..406f7d4 100644
          if let Some(q) = resp.interact_pointer_pos() {
              let u = ((q.x - img.left()) / img.width()).clamp(0.0, 1.0);
              let v = ((q.y - img.top()) / img.height()).clamp(0.0, 1.0);
-@@ -1391,9 +1402,6 @@ pub(crate) fn click_zoom_and_pan(app: &mut LightcraftApp, resp: &egui::Response,
+@@ -1391,9 +1404,6 @@ pub(crate) fn click_zoom_and_pan(app: &mut LightcraftApp, resp: &egui::Response,
          }
          app.ui.zoom = if matches!(app.ui.zoom, Zoom::Fit) { Zoom::Percent(app.ui.click_zoom as f32) } else { Zoom::Fit };
          app.ui.zoom_anim = true;
@@ -32,6 +91,75 @@ index a86078b..406f7d4 100644
      }
      if zoomed && resp.dragged() {
          pan_image(app, canvas, img, resp.drag_delta());
+diff --git a/crates/ui-egui/src/panels/detail/filmstrip.rs b/crates/ui-egui/src/panels/detail/filmstrip.rs
+index 2f917ce..6c3f368 100644
+--- a/crates/ui-egui/src/panels/detail/filmstrip.rs
++++ b/crates/ui-egui/src/panels/detail/filmstrip.rs
+@@ -189,6 +189,64 @@ pub(crate) fn filmstrip(app: &mut LightcraftApp, ui: &mut egui::Ui, r: Rect) {
+             }
+         }
+     });
++    film_count(app, ui, r, &ids, active);
++}
++
++/// Where the strip's count goes this frame: the strip's rect and the text. The count is painted by
++/// [`paint_film_count`] once the view above the strip is drawn, so it sits over the photo area.
++fn film_count_id() -> egui::Id {
++    egui::Id::unique("mz-film-count")
++}
++
++/// The Navigator's rect this frame, so the count can sit above it instead of under it.
++pub(crate) fn note_navigator(ctx: &egui::Context, nav: Option<Rect>) {
++    if let Some(nav) = nav {
++        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("mz-film-count-nav"), nav));
++    }
++}
++
++/// The strip's count: the active photo's place among the photos shown ("12 / 240"), or just how
++/// many there are, and how many are selected when more than one.
++fn film_count(app: &LightcraftApp, ui: &egui::Ui, r: Rect, ids: &[PhotoId], active: Option<PhotoId>) {
++    let total = ids.len();
++    let mut text = match active.and_then(|a| ids.iter().position(|id| *id == a)) {
++        Some(i) => format!("{} / {total}", i + 1),
++        None => format!("{total}"),
++    };
++    let selected = app.session.selection.ids.len();
++    if selected > 1 {
++        text.push_str(&format!("  ·  {selected} {}", crate::i18n::tr("selected")));
++    }
++    ui.ctx().data_mut(|d| d.insert_temp(film_count_id(), (r, text)));
++}
++
++/// Paint the strip's count at the bottom right of the photo area, just above the strip's top edge
++/// (above the Navigator when that is there). Call after the view above the strip is drawn.
++pub(crate) fn paint_film_count(ui: &egui::Ui) {
++    let ctx = ui.ctx().clone();
++    let nav = take::<Rect>(&ctx, egui::Id::unique("mz-film-count-nav"));
++    let Some((r, text)) = take::<(Rect, String)>(&ctx, film_count_id()) else { return };
++    let t = Tokens::get(&ctx);
++    let p = ui.painter().clone().with_clip_rect(ui.max_rect());
++    let galley = p.layout_no_wrap(text, t.semibold(12.0), Color32::WHITE);
++    let size = galley.size() + vec2(16.0, 8.0);
++    let right = r.right() - 12.0;
++    let bottom = match nav {
++        Some(nav) if nav.right() > right - size.x => nav.top() - 8.0,
++        _ => r.top() - 10.0,
++    };
++    let pill = Rect::from_min_max(pos2(right - size.x, bottom - size.y), pos2(right, bottom));
++    p.rect_filled(pill, 5.0, Color32::from_black_alpha(190));
++    p.galley(pill.min + vec2(8.0, 4.0), galley, Color32::WHITE);
++}
++
++/// This frame's value under `id`, removed so the next frame starts without it.
++fn take<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, id: egui::Id) -> Option<T> {
++    ctx.data_mut(|d| {
++        let v = d.get_temp::<T>(id);
++        d.remove::<T>(id);
++        v
++    })
+ }
+ 
+ /// What a screen reader says for a filmstrip thumbnail: the file, and why there is no picture
 diff --git a/crates/ui-egui/src/shortcuts.rs b/crates/ui-egui/src/shortcuts.rs
 index d888021..a46493f 100644
 --- a/crates/ui-egui/src/shortcuts.rs
@@ -49,7 +177,7 @@ index d888021..a46493f 100644
      // a handle on the photo keeps the arrows (it moves) and Return / Space (it acts)
      if crate::canvas_keys::has_focus(ctx) {
 diff --git a/crates/ui-egui/src/widgets.rs b/crates/ui-egui/src/widgets.rs
-index 1258a8c..f96a15b 100644
+index 1258a8c..571b35c 100644
 --- a/crates/ui-egui/src/widgets.rs
 +++ b/crates/ui-egui/src/widgets.rs
 @@ -392,6 +392,20 @@ fn update_wheel_arming(ui: &mut Ui, id: egui::Id, resp: &egui::Response, row: Re
@@ -73,3 +201,14 @@ index 1258a8c..f96a15b 100644
      // A drag that leaves the row disarms too (it keeps dragging: that needs no wheel selection),
      // and one that only starts once the pointer is outside doesn't arm it again.
      if selected && pointer_in_row && !left_row {
+@@ -400,7 +414,9 @@ fn update_wheel_arming(ui: &mut Ui, id: egui::Id, resp: &egui::Response, row: Re
+             d.remove::<f32>(wheel_id);
+         });
+         wheel_armed = true;
+-    } else if wheel_armed && (!enabled || !resp.has_focus() || !pointer_in_row || left_row) {
++    } else if wheel_armed && (!enabled || !pointer_in_row || left_row) {
++        // ((mz) not on losing focus: the slider gives the keyboard back once clicked, but the
++        // wheel keeps editing it until the pointer leaves the row)
+         ui.data_mut(|d| {
+             d.remove::<egui::Id>(wheel_slider_key());
+             d.remove::<f32>(wheel_id);
