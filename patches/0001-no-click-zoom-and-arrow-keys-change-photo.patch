@@ -337,7 +337,7 @@ index 5f85ea9..a0bd234 100644
              grid_badges: GridBadges::Auto,
              loupe_messages: true,
 diff --git a/crates/ui-egui/src/widgets.rs b/crates/ui-egui/src/widgets.rs
-index 1258a8c..87a0b93 100644
+index 1258a8c..0b17f0e 100644
 --- a/crates/ui-egui/src/widgets.rs
 +++ b/crates/ui-egui/src/widgets.rs
 @@ -392,6 +392,20 @@ fn update_wheel_arming(ui: &mut Ui, id: egui::Id, resp: &egui::Response, row: Re
@@ -461,7 +461,37 @@ index 1258a8c..87a0b93 100644
          // the scrub pointer, as over Lightroom's values: a drag here changes the value
          if enabled && (value_resp.hovered() || scrub.is_some()) {
              ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-@@ -859,7 +926,8 @@ pub fn section_header(ui: &mut Ui, id: &str, title: &str, open: bool, enabled: O
+@@ -713,13 +780,20 @@ fn edit_value(ui: &mut Ui, t: &Tokens, g: &SliderLayout, draft: Draft, out: &mut
+ 
+ /// Dragging the thumb or the track, or clicking the track.
+ fn pointer_edit(ui: &mut Ui, g: &SliderLayout, resp: &Response, out: &mut SliderOut) {
++    let grab_id = g.id.with("grab-offset");
+     if resp.drag_started() {
+         out.drag_started = true;
++        // a drag that starts on the thumb moves it by the pointer's travel, from where it is: the
++        // first move doesn't jump the thumb under the pointer (LightCraft (mz))
++        let origin = ui.input(|i| i.pointer.press_origin());
++        let offset = origin.filter(|o| g.on_thumb(*o)).map_or(0.0, |o| g.to_x(g.value) - o.x);
++        ui.data_mut(|m| m.insert_temp(grab_id, offset));
+     }
+     if (resp.dragged() || resp.drag_started())
+         && let Some(p) = resp.interact_pointer_pos()
+     {
+-        let raw = if ui.input(|i| i.modifiers.shift) { fine_drag_value(ui, g) } else { g.value_at_x(p.x) };
++        let offset = ui.data(|m| m.get_temp::<f32>(grab_id)).unwrap_or(0.0);
++        let raw = if ui.input(|i| i.modifiers.shift) { fine_drag_value(ui, g) } else { g.value_at_x(p.x + offset) };
+         let nv = g.snap(raw);
+         if g.differs(nv) {
+             out.value = Some(nv);
+@@ -734,6 +808,7 @@ fn pointer_edit(ui: &mut Ui, g: &SliderLayout, resp: &Response, out: &mut Slider
+     }
+     if resp.drag_stopped() {
+         out.drag_stopped = true;
++        ui.data_mut(|m| m.remove::<f32>(grab_id));
+     }
+ }
+ 
+@@ -859,7 +934,8 @@ pub fn section_header(ui: &mut Ui, id: &str, title: &str, open: bool, enabled: O
      let title = crate::i18n::tr(title);
      let t = Tokens::get(ui.ctx());
      let w = ui.available_width();
@@ -471,7 +501,7 @@ index 1258a8c..87a0b93 100644
      announce_disclosure(&resp, true, open, title);
      register(ui, format!("section:{id}"), r);
      let p = ui.painter();
-@@ -904,7 +972,8 @@ pub fn flyout_row(ui: &mut Ui, id: &str, title: &str, icon: Icon, open: bool) ->
+@@ -904,7 +980,8 @@ pub fn flyout_row(ui: &mut Ui, id: &str, title: &str, icon: Icon, open: bool) ->
      let title = crate::i18n::tr(title);
      let t = Tokens::get(ui.ctx());
      let w = ui.available_width();
