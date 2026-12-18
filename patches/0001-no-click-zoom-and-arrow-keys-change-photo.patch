@@ -1,3 +1,15 @@
+diff --git a/crates/ui-egui/src/app/prefs.rs b/crates/ui-egui/src/app/prefs.rs
+index 1f633b5..d2f77c9 100644
+--- a/crates/ui-egui/src/app/prefs.rs
++++ b/crates/ui-egui/src/app/prefs.rs
+@@ -32,6 +32,7 @@ impl LightcraftApp {
+     pub fn sync_theme(&mut self, ctx: &egui::Context) {
+         self.follow_system_reduce_motion();
+         crate::motion::sync(ctx, self.reduce_motion());
++        crate::widgets::set_compact_sliders(ctx, self.ui.settings.compact_sliders);
+         let wanted = self.ui.settings.theme(self.system_theme(ctx));
+         if theme::current(ctx) != Some(wanted) {
+             theme::apply_kind(ctx, wanted);
 diff --git a/crates/ui-egui/src/dialogs/frame.rs b/crates/ui-egui/src/dialogs/frame.rs
 index 11e0738..2668ebc 100644
 --- a/crates/ui-egui/src/dialogs/frame.rs
@@ -12,6 +24,19 @@ index 11e0738..2668ebc 100644
  }
  
  /// A dialog's one text field: it takes the focus when the dialog opens, and opens with its text
+diff --git a/crates/ui-egui/src/dialogs/settings/display.rs b/crates/ui-egui/src/dialogs/settings/display.rs
+index 2ed4330..95150a0 100644
+--- a/crates/ui-egui/src/dialogs/settings/display.rs
++++ b/crates/ui-egui/src/dialogs/settings/display.rs
+@@ -98,6 +98,8 @@ pub(super) fn interface_tab(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Toke
+             app.ui.settings.reduce_motion = None;
+         }
+     });
++    heading(ui, t, "Edit panel");
++    check(ui, "settings.compactSliders", &mut app.ui.settings.compact_sliders, "Compact sliders (name, slider and value on one row)");
+     heading(ui, t, "Filmstrip");
+     check(ui, "settings.filmNames", &mut app.ui.settings.film_names, "Show file names");
+     check(ui, "settings.filmBadges", &mut app.ui.settings.film_badges, "Show ratings, flags and edit badges");
 diff --git a/crates/ui-egui/src/docking.rs b/crates/ui-egui/src/docking.rs
 index 6ad752e..f579c94 100644
 --- a/crates/ui-egui/src/docking.rs
@@ -160,6 +185,120 @@ index 2f917ce..6c3f368 100644
  }
  
  /// What a screen reader says for a filmstrip thumbnail: the file, and why there is no picture
+diff --git a/crates/ui-egui/src/panels/edit.rs b/crates/ui-egui/src/panels/edit.rs
+index 2bbb312..e2256ab 100644
+--- a/crates/ui-egui/src/panels/edit.rs
++++ b/crates/ui-egui/src/panels/edit.rs
+@@ -80,12 +80,22 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
+     if app.ui.soft_proof {
+         soft_proofing(app, ui, id);
+     }
+-    camera_line(app, ui, id, &t);
+-    // header: Edit + Auto / B&W / HDR
++    let compact = crate::widgets::compact_sliders(ui.ctx());
+     let mut reset_clicked = false;
+-    let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+-    ui.painter().text(pos2(hr.left() + 24.0, hr.bottom() - 10.0), Align2::LEFT_CENTER, crate::i18n::tr("Edit"), t.semibold(15.0), t.text);
+-    egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: 8, bottom: 14 }).show(ui, |ui| {
++    if compact {
++        // compact: the camera on the header's own line, in place of "Edit"
++        let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
++        let camera = app.session.catalog.photo(id).and_then(|p| p.meta.camera_name());
++        let text = camera.unwrap_or_else(|| crate::i18n::tr("Edit").to_string());
++        ui.painter_at(hr).text(pos2(hr.left() + 24.0, hr.bottom() - 6.0), Align2::LEFT_CENTER, text, t.font(12.5), t.text_label);
++    } else {
++        camera_line(app, ui, id, &t);
++        // header: Edit + Auto / B&W / HDR
++        let (hr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
++        ui.painter().text(pos2(hr.left() + 24.0, hr.bottom() - 10.0), Align2::LEFT_CENTER, crate::i18n::tr("Edit"), t.semibold(15.0), t.text);
++    }
++    let (top, bottom) = if compact { (4, 8) } else { (8, 14) };
++    egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top, bottom }).show(ui, |ui| {
+         let tip = reset_tip(&app.ui.settings.keymap, ui.ctx().os() == egui::os::OperatingSystem::Mac);
+         let clicks = header_buttons(ui, crate::is_bw(&d), d.hdr.enabled, &tip);
+         if clicks.auto {
+@@ -127,7 +137,8 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId) {
+     }
+     divider(ui);
+     // profile row
+-    egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: 14, bottom: 14 }).show(ui, |ui| {
++    let pad = if compact { 6 } else { 14 };
++    egui::Frame::NONE.inner_margin(egui::Margin { left: 24, right: 22, top: pad, bottom: pad }).show(ui, |ui| {
+         ui.horizontal(|ui| {
+             ui.label(egui::RichText::new(crate::i18n::tr("Profile")).font(t.font(13.0)).color(t.text_dim));
+             let name = app.session.profile_info(&d.profile.id).map(|(name, _)| name).unwrap_or("Color");
+diff --git a/crates/ui-egui/src/panels/edit/sliders.rs b/crates/ui-egui/src/panels/edit/sliders.rs
+index 2a6a3a1..085768a 100644
+--- a/crates/ui-egui/src/panels/edit/sliders.rs
++++ b/crates/ui-egui/src/panels/edit/sliders.rs
+@@ -26,10 +26,50 @@ pub fn apply_slider_out(
+ pub(crate) fn control(app: &mut LightcraftApp, ui: &mut egui::Ui, d: &DevelopSettings, id: &str, enabled: bool) {
+     let Some(spec) = controls::find(id) else { return };
+     let v = controls::get(d, id).unwrap_or(spec.default);
+-    let out = slider(ui, spec, v, enabled, None);
++    let mut out = slider(ui, spec, v, enabled, None);
++    if out.reset {
++        match photo_start(app, id, d) {
++            Start::AsShot => {
++                // both halves of the white balance are back as shot: the dropdown says As Shot again
++                let _ = app.run("develop.wb", json!({"mode": "asShot"}));
++                return;
++            }
++            Start::Value(start) => out.value = Some(start),
++            Start::Default => {}
++        }
++    }
+     apply_slider_out(app, spec, out, |app, v| app.run("develop.set", json!({"control": id, "value": v})));
+ }
+ 
++/// What a double-click resets a control to.
++enum Start {
++    /// The slider's own default.
++    Default,
++    /// This value.
++    Value(f64),
++    /// The photo's as-shot white balance, temperature and tint both.
++    AsShot,
++}
++
++/// What a double-click resets control `id` to (LightCraft (mz)): the value the active photo started
++/// with (its as-shot white balance, a default preset's values), not the slider's middle. `d` is the
++/// develop settings as shown (its white balance the one in effect).
++fn photo_start(app: &LightcraftApp, id: &str, d: &DevelopSettings) -> Start {
++    let Some(active) = app.session.active() else { return Start::Default };
++    let Some(photo) = app.session.catalog.photo(active) else { return Start::Default };
++    let start = photo.import_defaults();
++    if matches!(id, "wb.temp" | "wb.tint") && start.wb.mode == lightcraft_develop::WbMode::AsShot {
++        let info = app.session.source_info(active);
++        let (temp, tint) = (info.as_shot_temp, info.as_shot_tint);
++        let other_as_shot = if id == "wb.temp" { (d.wb.tint - tint).abs() < 0.05 } else { (d.wb.temp - temp).abs() < 0.5 };
++        if other_as_shot {
++            return Start::AsShot;
++        }
++        return Start::Value(if id == "wb.temp" { temp } else { tint });
++    }
++    controls::get(&start, id).map_or(Start::Default, Start::Value)
++}
++
+ /// Relative temperature scale for rendered (non-raw) files: −100..100 ↔ Kelvin via mired shift.
+ pub(super) const REL_TEMP: ControlSpec = ControlSpec {
+     id: "wb.tempRel",
+diff --git a/crates/ui-egui/src/panels/left/folders.rs b/crates/ui-egui/src/panels/left/folders.rs
+index 60fa3df..6ee756e 100644
+--- a/crates/ui-egui/src/panels/left/folders.rs
++++ b/crates/ui-egui/src/panels/left/folders.rs
+@@ -42,6 +42,11 @@ pub(super) fn folder_tree(
+         // icon lines up with the rows above
+         let resp = Row::new(&format!("local:{path}"), Icon::Folder, name).selected(sel).indent(indent).show(app, ui).on_hover_text(path);
+         let tr = tree_toggle(ui, &resp, indent, open_id, &mut open, format!("folderToggle:{path}"), name, Inside::Folds);
++        // a double-click on the name opens (or folds) the folder too, as its triangle does
++        if !tr.clicked() && resp.double_clicked() {
++            open = !open;
++            set_tree_open(ui, open_id, open);
++        }
+         if !tr.clicked()
+             && resp.clicked()
+             && let Err(e) = app.run("library.browse", json!({"path": path}))
 diff --git a/crates/ui-egui/src/shortcuts.rs b/crates/ui-egui/src/shortcuts.rs
 index d888021..a46493f 100644
 --- a/crates/ui-egui/src/shortcuts.rs
@@ -176,8 +315,29 @@ index d888021..a46493f 100644
      }
      // a handle on the photo keeps the arrows (it moves) and Return / Space (it acts)
      if crate::canvas_keys::has_focus(ctx) {
+diff --git a/crates/ui-egui/src/state/settings.rs b/crates/ui-egui/src/state/settings.rs
+index 5f85ea9..a0bd234 100644
+--- a/crates/ui-egui/src/state/settings.rs
++++ b/crates/ui-egui/src/state/settings.rs
+@@ -162,6 +162,8 @@ pub struct AppSettings {
+     pub info_selected_photos: bool,
+     /// Filmstrip: file names above the thumbnails.
+     pub film_names: bool,
++    /// Edit sliders on one short row each: name, slider and value side by side (LightCraft (mz)).
++    pub compact_sliders: bool,
+     /// Filmstrip: rating / flag / edited badges on the thumbnails.
+     pub film_badges: bool,
+     /// Grid: when to show the rating / flag / edited badges.
+@@ -248,6 +250,7 @@ impl Default for AppSettings {
+             hot_pixel_limit: HOT_PIXEL_LIMIT_DEFAULT,
+             info_selected_photos: true,
+             film_names: true,
++            compact_sliders: false,
+             film_badges: true,
+             grid_badges: GridBadges::Auto,
+             loupe_messages: true,
 diff --git a/crates/ui-egui/src/widgets.rs b/crates/ui-egui/src/widgets.rs
-index 1258a8c..571b35c 100644
+index 1258a8c..87a0b93 100644
 --- a/crates/ui-egui/src/widgets.rs
 +++ b/crates/ui-egui/src/widgets.rs
 @@ -392,6 +392,20 @@ fn update_wheel_arming(ui: &mut Ui, id: egui::Id, resp: &egui::Response, row: Re
@@ -212,3 +372,112 @@ index 1258a8c..571b35c 100644
          ui.data_mut(|d| {
              d.remove::<egui::Id>(wheel_slider_key());
              d.remove::<f32>(wheel_id);
+@@ -413,6 +429,33 @@ fn update_wheel_arming(ui: &mut Ui, id: egui::Id, resp: &egui::Response, row: Re
+ /// The radius of a slider's hollow ring thumb.
+ const THUMB_RING: f32 = 7.0;
+ 
++/// A compact slider row's height (Settings ▸ Display ▸ Compact sliders).
++const COMPACT_ROW_H: f32 = 22.0;
++
++/// Whether sliders draw compact: name, slider and value on one row (LightCraft (mz)).
++pub fn compact_sliders(ctx: &egui::Context) -> bool {
++    ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("mz-compact-sliders"))).unwrap_or(false)
++}
++
++/// Draw sliders compact (or not) from now on.
++pub fn set_compact_sliders(ctx: &egui::Context, on: bool) {
++    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("mz-compact-sliders"), on));
++}
++
++/// A compact row's name, track and value areas, left to right. The name column is narrow, so the
++/// track gets the room; a name wider than the column (`name_w`) widens its own row's column rather
++/// than being cut.
++fn compact_rects(row: Rect, name_w: f32) -> (Rect, Rect, Rect) {
++    let (pad_l, pad_r, value_w, gap) = (8.0, 10.0, 44.0, 8.0);
++    let inner = row.width() - pad_l - pad_r;
++    let label_w = (inner * 0.22).clamp(56.0, 76.0).max(name_w).min(inner * 0.5);
++    let label_rect = Rect::from_min_size(pos2(row.left() + pad_l, row.top()), vec2(label_w, row.height()));
++    let value_rect = Rect::from_min_max(pos2(row.right() - pad_r - value_w, row.top() + 3.0), pos2(row.right() - pad_r, row.bottom() - 3.0));
++    let track_rect =
++        Rect::from_min_max(pos2(label_rect.right() + gap + 4.0, row.top() + 4.0), pos2(value_rect.left() - gap - 4.0, row.bottom() - 4.0));
++    (label_rect, track_rect, value_rect)
++}
++
+ /// A Lightroom slider row (label + value above a track with a hollow ring thumb).
+ /// Double-click the label or thumb to reset (hovering either says so). Shift-drag = fine adjustment.
+ /// Scroll sideways over it to nudge it. Click the value to type one: Return or clicking away applies it,
+@@ -427,12 +470,20 @@ pub fn slider(ui: &mut Ui, spec: &ControlSpec, value: f64, enabled: bool, label_
+ pub fn slider_named(ui: &mut Ui, spec: &ControlSpec, value: f64, enabled: bool, label_override: Option<&str>, spoken: Option<&str>) -> SliderOut {
+     let t = Tokens::get(ui.ctx());
+     let w = ui.available_width();
+-    let (row, _) = ui.allocate_exact_size(vec2(w, t.slider_row_h), Sense::hover());
+-    let pad_l = 24.0;
+-    let pad_r = 22.0;
+-    let label_rect = Rect::from_min_size(pos2(row.left() + pad_l, row.top() + 4.0), vec2(w - pad_l - pad_r, 18.0));
+-    let track_rect = Rect::from_min_max(pos2(row.left() + pad_l, row.top() + 22.0), pos2(row.right() - pad_r, row.top() + 40.0));
+-    let value_rect = Rect::from_min_max(pos2(label_rect.right() - 64.0, label_rect.top()), label_rect.max);
++    let compact = compact_sliders(ui.ctx());
++    let (row, _) = ui.allocate_exact_size(vec2(w, if compact { COMPACT_ROW_H } else { t.slider_row_h }), Sense::hover());
++    let (label_rect, track_rect, value_rect) = if compact {
++        let name_w =
++            ui.painter().layout_no_wrap(crate::i18n::tr(label_override.unwrap_or(spec.label)).to_string(), t.font(12.5), t.text_label).size().x;
++        compact_rects(row, name_w)
++    } else {
++        let pad_l = 24.0;
++        let pad_r = 22.0;
++        let label_rect = Rect::from_min_size(pos2(row.left() + pad_l, row.top() + 4.0), vec2(w - pad_l - pad_r, 18.0));
++        let track_rect = Rect::from_min_max(pos2(row.left() + pad_l, row.top() + 22.0), pos2(row.right() - pad_r, row.top() + 40.0));
++        let value_rect = Rect::from_min_max(pos2(label_rect.right() - 64.0, label_rect.top()), label_rect.max);
++        (label_rect, track_rect, value_rect)
++    };
+     let id = ui.scope_id().with(spec.id);
+     let g = SliderLayout { spec, value, enabled, id, track_rect, value_rect };
+     let resp = ui.interact(track_rect.expand2(vec2(8.0, 2.0)), id, if enabled { Sense::click_and_drag() } else { Sense::hover() });
+@@ -491,9 +542,25 @@ pub fn slider_named(ui: &mut Ui, spec: &ControlSpec, value: f64, enabled: bool,
+     let hovered = resp.hovered() || resp.dragged();
+     let text_c = if enabled { t.text_label } else { t.text_disabled };
+     let p = ui.painter();
+-    p.text(label_rect.left_center(), Align2::LEFT_CENTER, crate::i18n::tr(label_override.unwrap_or(spec.label)), t.font(12.5), text_c);
++    let name = crate::i18n::tr(label_override.unwrap_or(spec.label));
++    if compact {
++        // the name right-aligned against the slider; a name too long for its column starts at the
++        // column's left and is cut at its end
++        let galley = p.layout_no_wrap(name.to_string(), t.font(12.5), text_c);
++        let fits = galley.size().x <= label_rect.width();
++        let at = if fits {
++            pos2(label_rect.right() - galley.size().x, label_rect.center().y - galley.size().y / 2.0)
++        } else {
++            pos2(label_rect.left(), label_rect.center().y - galley.size().y / 2.0)
++        };
++        ui.painter_at(label_rect).galley(at, galley, text_c);
++        p.rect_filled(value_rect, 4.0, t.chrome);
++    } else {
++        p.text(label_rect.left_center(), Align2::LEFT_CENTER, name, t.font(12.5), text_c);
++    }
+     if typing.is_none() {
+-        p.text(label_rect.right_center(), Align2::RIGHT_CENTER, shown_value(spec, v), t.font(12.5), text_c);
++        let value_at = if compact { value_rect.right_center() - vec2(6.0, 0.0) } else { value_rect.right_center() };
++        p.text(value_at, Align2::RIGHT_CENTER, shown_value(spec, v), t.font(12.5), text_c);
+         // the scrub pointer, as over Lightroom's values: a drag here changes the value
+         if enabled && (value_resp.hovered() || scrub.is_some()) {
+             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+@@ -859,7 +926,8 @@ pub fn section_header(ui: &mut Ui, id: &str, title: &str, open: bool, enabled: O
+     let title = crate::i18n::tr(title);
+     let t = Tokens::get(ui.ctx());
+     let w = ui.available_width();
+-    let (r, resp) = ui.allocate_exact_size(vec2(w, 52.0), Sense::click());
++    let h = if compact_sliders(ui.ctx()) { 32.0 } else { 52.0 };
++    let (r, resp) = ui.allocate_exact_size(vec2(w, h), Sense::click());
+     announce_disclosure(&resp, true, open, title);
+     register(ui, format!("section:{id}"), r);
+     let p = ui.painter();
+@@ -904,7 +972,8 @@ pub fn flyout_row(ui: &mut Ui, id: &str, title: &str, icon: Icon, open: bool) ->
+     let title = crate::i18n::tr(title);
+     let t = Tokens::get(ui.ctx());
+     let w = ui.available_width();
+-    let (outer, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
++    let h = if compact_sliders(ui.ctx()) { 30.0 } else { 40.0 };
++    let (outer, _) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
+     let r = Rect::from_min_max(pos2(outer.left() + 16.0, outer.top() + 4.0), pos2(outer.right() - 16.0, outer.bottom() - 4.0));
+     let resp = ui.interact(r, ui.scope_id().with(("flyout", id)), Sense::click());
+     announce_disclosure(&resp, true, open, title);
