@@ -1,3 +1,25 @@
+diff --git a/crates/engine/src/cmd/library/specs.rs b/crates/engine/src/cmd/library/specs.rs
+index 6eae2ae..73ab4a5 100644
+--- a/crates/engine/src/cmd/library/specs.rs
++++ b/crates/engine/src/cmd/library/specs.rs
+@@ -668,9 +668,15 @@ pub fn specs() -> Vec<CommandSpec> {
+             "Flag as Reject",
+             ["Photo", "Set Flag"],
+             Some("X"),
+-            "{ids?, advance?: bool} — without `ids`, the selection moves on when this takes the active photo out of the view",
++            "{ids?, advance?: bool} — rejects; when every target is already rejected, unflags them instead (LightCraft (mz)); without `ids`, the selection moves on when this takes the active photo out of the view",
+             has_selection,
+-            |s, p| { cull(s, p, |s| for_targets(s, p, "Flag as Reject", |id| Some(Op::SetFlag { id, flag: Flag::Reject }))) }
++            |s, p| {
++                cull(s, p, |s| {
++                    let all_rejected = s.targets(p)?.iter().all(|id| s.catalog.photo(*id).is_some_and(|ph| ph.flag == Flag::Reject));
++                    let flag = if all_rejected { Flag::None } else { Flag::Reject };
++                    for_targets(s, p, if all_rejected { "Unflag" } else { "Flag as Reject" }, |id| Some(Op::SetFlag { id, flag }))
++                })
++            }
+         ),
+         cmd!(
+             "photo.unflag",
 diff --git a/crates/ui-egui/src/app/prefs.rs b/crates/ui-egui/src/app/prefs.rs
 index 1f633b5..d2f77c9 100644
 --- a/crates/ui-egui/src/app/prefs.rs
@@ -227,6 +249,27 @@ index 2bbb312..e2256ab 100644
          ui.horizontal(|ui| {
              ui.label(egui::RichText::new(crate::i18n::tr("Profile")).font(t.font(13.0)).color(t.text_dim));
              let name = app.session.profile_info(&d.profile.id).map(|(name, _)| name).unwrap_or("Color");
+diff --git a/crates/ui-egui/src/panels/edit/histogram.rs b/crates/ui-egui/src/panels/edit/histogram.rs
+index 875053c..dce6e5f 100644
+--- a/crates/ui-egui/src/panels/edit/histogram.rs
++++ b/crates/ui-egui/src/panels/edit/histogram.rs
+@@ -163,9 +163,15 @@ pub(crate) fn histogram(app: &mut LightcraftApp, ui: &mut egui::Ui, id: PhotoId)
+             Some(false) => "No clipping detected in this preview.",
+             None => "Histogram not yet available.",
+         };
++        // the key that shows / hides both warnings, so it can be learned from here (LightCraft (mz))
++        let key = crate::shortcuts::shortcut_of(&app.ui.settings.keymap, "view.clipping").filter(|k| !k.is_empty());
++        let title = match key {
++            Some(k) => format!("{} ({k})", crate::i18n::tr(label)),
++            None => crate::i18n::tr(label).to_string(),
++        };
+         response.on_hover_text(format!(
+             "{}\n{}\n{}",
+-            crate::i18n::tr(label),
++            title,
+             crate::i18n::tr(if active {
+                 "Click to hide clipping warnings for shadows and highlights."
+             } else {
 diff --git a/crates/ui-egui/src/panels/edit/sliders.rs b/crates/ui-egui/src/panels/edit/sliders.rs
 index 2a6a3a1..085768a 100644
 --- a/crates/ui-egui/src/panels/edit/sliders.rs
