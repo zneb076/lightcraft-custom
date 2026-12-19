@@ -7,6 +7,9 @@
 # Run from the LightCraft checkout root. Every edit must match, or the build stops, so a change
 # upstream can't silently leave the old name in place.
 set -euo pipefail
+
+# About ▸ (mz) changes shows this build's CHANGELOG.md (crates/ui-egui/src/mz_changelog.rs)
+cp "$(cd "$(dirname "$0")/.." && pwd)/CHANGELOG.md" crates/ui-egui/src/mz_changelog.md
 NAME="${APP_SUFFIX_NAME:-LightCraft (mz)}"
 export NAME
 

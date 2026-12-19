@@ -32,6 +32,27 @@ index 1f633b5..d2f77c9 100644
          let wanted = self.ui.settings.theme(self.system_theme(ctx));
          if theme::current(ctx) != Some(wanted) {
              theme::apply_kind(ctx, wanted);
+diff --git a/crates/ui-egui/src/dialogs.rs b/crates/ui-egui/src/dialogs.rs
+index 20f2c35..4616d63 100644
+--- a/crates/ui-egui/src/dialogs.rs
++++ b/crates/ui-egui/src/dialogs.rs
+@@ -47,7 +47,7 @@ pub mod slideshow_export;
+ pub mod updates_ui;
+ 
+ /// About dialog tabs: (widget id suffix, label). The credits come from `crate::credits`.
+-pub const ABOUT_TABS: &[(&str, &str)] = &[("about", "About"), ("contributors", "Contributors"), ("models", "Models")];
++pub const ABOUT_TABS: &[(&str, &str)] = &[("about", "About"), ("contributors", "Contributors"), ("models", "Models"), ("mzChanges", "(mz) changes")];
+ 
+ /// Help ▸ What's New (docs/whats-new.md).
+ pub const WHATS_NEW: &str = include_str!("../../../docs/whats-new.md");
+@@ -2099,6 +2099,7 @@ fn about_body(app: &mut LightcraftApp, ui: &mut egui::Ui, t: &Tokens, dlg: &mut
+     match tab {
+         1 => crate::credits::contributors_ui(app, ui),
+         2 => crate::credits::models_ui(ui),
++        3 => crate::mz_changelog::ui(ui),
+         _ => {
+             ui.label(egui::RichText::new(crate::channel::name()).font(t.semibold(20.0)).color(t.text));
+             ui.label(crate::i18n::tr_format!(
 diff --git a/crates/ui-egui/src/dialogs/frame.rs b/crates/ui-egui/src/dialogs/frame.rs
 index 11e0738..2668ebc 100644
 --- a/crates/ui-egui/src/dialogs/frame.rs
@@ -88,6 +109,131 @@ index 6ad752e..f579c94 100644
          });
      }
  
+diff --git a/crates/ui-egui/src/lib.rs b/crates/ui-egui/src/lib.rs
+index 3a17c51..4a5d4ef 100644
+--- a/crates/ui-egui/src/lib.rs
++++ b/crates/ui-egui/src/lib.rs
+@@ -20,6 +20,7 @@ pub mod canvas_keys;
+ pub mod channel;
+ mod command_error;
+ pub mod control;
++pub mod mz_changelog;
+ pub mod destination;
+ pub mod dialogs;
+ pub mod docking;
+diff --git a/crates/ui-egui/src/mz_changelog.rs b/crates/ui-egui/src/mz_changelog.rs
+new file mode 100644
+index 0000000..41f64cb
+--- /dev/null
++++ b/crates/ui-egui/src/mz_changelog.rs
+@@ -0,0 +1,107 @@
++//! LightCraft (mz): what this build changes from the official app, shown in About ▸ (mz) changes.
++//! The text is the custom build's CHANGELOG.md, copied next to this file when the app is built
++//! (scripts/rename.sh), so it always describes the build it ships in.
++
++use egui::RichText;
++
++use crate::theme::Tokens;
++
++/// The custom build's CHANGELOG.md.
++pub const TEXT: &str = include_str!("mz_changelog.md");
++
++/// `text` without Markdown's emphasis and with links reduced to their text.
++fn plain(text: &str) -> String {
++    let mut out = String::with_capacity(text.len());
++    let mut rest = text;
++    while let Some(open) = rest.find('[') {
++        let Some(close) = rest[open..].find("](").map(|i| open + i) else { break };
++        let Some(end) = rest[close..].find(')').map(|i| close + i) else { break };
++        out.push_str(&rest[..open]);
++        out.push_str(&rest[open + 1..close]);
++        rest = &rest[end + 1..];
++    }
++    out.push_str(rest);
++    out.replace("**", "").replace('`', "")
++}
++
++/// A table row's cells, or `None` for the line under the header (`|---|---|`).
++fn cells(line: &str) -> Option<Vec<String>> {
++    let inner = line.trim().trim_start_matches('|').trim_end_matches('|');
++    let cells: Vec<&str> = inner.split('|').map(str::trim).collect();
++    if cells.iter().all(|c| !c.is_empty() && c.chars().all(|ch| matches!(ch, '-' | ':'))) {
++        return None;
++    }
++    Some(cells.into_iter().map(plain).collect())
++}
++
++/// Draw a table's rows: the first row is its header.
++fn table(ui: &mut egui::Ui, t: &Tokens, id: usize, rows: &[Vec<String>]) {
++    egui::Grid::new(("mz-changelog-table", id)).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
++        for (r, row) in rows.iter().enumerate() {
++            for cell in row {
++                let text = RichText::new(cell).font(if r == 0 { t.semibold(12.5) } else { t.font(12.5) });
++                ui.add(egui::Label::new(if r == 0 { text.color(t.text) } else { text.color(t.text_label) }).wrap());
++            }
++            ui.end_row();
++        }
++    });
++}
++
++/// The changelog, laid out from its Markdown: headings, notes, bullets, tables and rules.
++pub fn ui(ui: &mut egui::Ui) {
++    let t = Tokens::get(ui.ctx());
++    egui::ScrollArea::vertical().id_salt("mz-changelog").max_height(520.0).auto_shrink([false, true]).show(ui, |ui| {
++        let mut rows: Vec<Vec<String>> = Vec::new();
++        let mut tables = 0;
++        for line in TEXT.lines() {
++            let trimmed = line.trim();
++            if trimmed.starts_with('|') {
++                if let Some(row) = cells(trimmed) {
++                    rows.push(row);
++                }
++                continue;
++            }
++            if !rows.is_empty() {
++                table(ui, &t, tables, &rows);
++                tables += 1;
++                rows.clear();
++            }
++            if let Some(h) = trimmed.strip_prefix("### ") {
++                ui.add_space(6.0);
++                ui.label(RichText::new(plain(h)).font(t.semibold(14.0)).color(t.text));
++            } else if let Some(h) = trimmed.strip_prefix("## ") {
++                ui.add_space(10.0);
++                ui.label(RichText::new(plain(h)).font(t.semibold(16.0)).color(t.text));
++            } else if let Some(h) = trimmed.strip_prefix("# ") {
++                ui.label(RichText::new(plain(h)).font(t.semibold(18.0)).color(t.text));
++            } else if let Some(note) = trimmed.strip_prefix('>') {
++                ui.label(RichText::new(plain(note.trim())).font(t.font(12.0)).color(t.text_dim));
++            } else if let Some(item) = trimmed.strip_prefix("- ") {
++                ui.label(RichText::new(format!("•  {}", plain(item))).font(t.font(12.5)).color(t.text_label));
++            } else if trimmed == "---" {
++                ui.separator();
++            } else if !trimmed.is_empty() {
++                ui.label(RichText::new(plain(trimmed)).font(t.font(12.5)).color(t.text_label));
++            }
++        }
++        if !rows.is_empty() {
++            table(ui, &t, tables, &rows);
++        }
++    });
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn links_and_emphasis_read_as_plain_text() {
++        assert_eq!(plain("**[CHANGELOG.md](CHANGELOG.md)**: see `patches/`"), "CHANGELOG.md: see patches/");
++    }
++
++    #[test]
++    fn the_rule_under_a_table_header_is_not_a_row() {
++        assert!(cells("|---|:---:|").is_none());
++        assert_eq!(cells("| X | Reject |"), Some(vec!["X".to_string(), "Reject".to_string()]));
++    }
++}
 diff --git a/crates/ui-egui/src/panels/detail.rs b/crates/ui-egui/src/panels/detail.rs
 index a86078b..6ef130c 100644
 --- a/crates/ui-egui/src/panels/detail.rs
