@@ -89,7 +89,7 @@ index 6ad752e..f579c94 100644
      }
  
 diff --git a/crates/ui-egui/src/panels/detail.rs b/crates/ui-egui/src/panels/detail.rs
-index a86078b..9cf7661 100644
+index a86078b..6ef130c 100644
 --- a/crates/ui-egui/src/panels/detail.rs
 +++ b/crates/ui-egui/src/panels/detail.rs
 @@ -39,6 +39,7 @@ use filmstrip::film_label;
@@ -100,7 +100,37 @@ index a86078b..9cf7661 100644
  pub use geometry::CanvasMap;
  #[cfg(test)]
  pub(crate) use geometry::focus_box;
-@@ -374,6 +375,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+@@ -299,6 +300,11 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+         Vec::new()
+     };
+     let windows = request_windows(app, &window_ctx, window_views);
++    // the crop tool's turned view (LightCraft (mz)): the photo turned under an upright box, once a
++    // render of the whole, uncropped frame is there to turn
++    let turned = turned_view(app, id, &d, &frame, &mut img_rect, main_area, [crop_tool, split, show_before, hover_key.is_some()]);
++    crop::set_turned_k(ui.ctx(), turned.map(|v| v.k));
++    let windows = without_windows_if(windows, turned.is_some());
+     let single = hover_key.is_none() && !split && !show_before && !split_view && !interacting;
+     let camera_full = request_camera_full(app, &photo, single && !windows.is_empty(), native_long.min(texture_side));
+     let p = ui.painter_at(canvas);
+@@ -332,7 +338,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+         draw_hover(&p, &t, tex, label, [img_rect, canvas], badge_top_inset);
+         shown = "hover";
+     } else {
+-        shown = draw(Slot::Main, img_rect, canvas);
++        shown = draw_main(app, &p, id, ppp, (&frame, turned), [img_rect, canvas]);
+         if shown == "none" {
+             none_message(app, &p, &t, canvas, id);
+         }
+@@ -359,7 +365,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
+     }
+     // the line of a wipe over both
+     draw_wipe_line(app.ui.before_after, &p, img_rect, line);
+-    let map = CanvasMap::new(&frame, img_rect);
++    let map = loupe_map(&frame, img_rect, turned);
+     let over = OverPhoto { photo: &photo, d: &d, map: &map, canvas, img_rect, fullscreen, crop_tool };
+     photo_overlays(app, ui, &p, &over);
+     // Cursor selection must also run on gesture frames, when tool input is suppressed.
+@@ -374,6 +380,7 @@ pub fn show(app: &mut LightcraftApp, ui: &mut egui::Ui) {
      crate::space_hand::interact(app, ui, canvas, (main_area, img_rect), split.then(|| (areas[0], before_img)));
      // drawn and hit-tested above the loupe and its tools: clicks on it pan
      let nav = navigator(app, ui, canvas, img_rect, id);
@@ -108,7 +138,95 @@ index a86078b..9cf7661 100644
      // what is on screen isn't the render on its way (a stand-in, the last render after an edit,
      // a magnified frame under its window): say so once that has lasted a moment
      let coming = render_coming(app, shown, &windows, ViewMode { split, show_before, split_view });
-@@ -1383,7 +1385,18 @@ pub(crate) fn zoomed(img: Rect, canvas: Rect) -> bool {
+@@ -1035,6 +1042,87 @@ fn draw_slot(app: &LightcraftApp, p: &egui::Painter, id: PhotoId, ppp: f32, slot
+     what
+ }
+ 
++/// The loupe's photo: turned in the crop tool's turned view, else as it is.
++fn draw_main(
++    app: &LightcraftApp,
++    p: &egui::Painter,
++    id: PhotoId,
++    ppp: f32,
++    (frame, turned): (&Frame, Option<crop::CropView>),
++    [img_rect, canvas]: [Rect; 2],
++) -> &'static str {
++    match turned {
++        Some(view) => draw_turned(app, p, id, &loupe_map(frame, img_rect, turned), &view),
++        None => draw_slot(app, p, id, ppp, Slot::Main, img_rect, canvas),
++    }
++}
++
++/// No window renders in the crop tool's turned view: they are cut for the upright photo.
++fn without_windows_if<T>(windows: Vec<T>, turned: bool) -> Vec<T> {
++    if turned { Vec::new() } else { windows }
++}
++
++/// The loupe's screen ↔ image mapping, turned in the crop tool's turned view.
++fn loupe_map(frame: &Frame, img_rect: Rect, turned: Option<crop::CropView>) -> CanvasMap {
++    let map = CanvasMap::new(frame, img_rect);
++    match turned {
++        Some(view) => map.turned(view.turn, img_rect.center()),
++        None => map,
++    }
++}
++
++/// The crop tool's turned view (LightCraft (mz)), once a render of the whole, uncropped frame is
++/// there to turn: fitted at Fit, `img_rect` shrinks so the turned photo fits `area` as the upright
++/// one did.
++/// `[crop_tool, split, show_before, hovering]`: only the crop tool's single view turns.
++fn turned_view(
++    app: &LightcraftApp,
++    id: PhotoId,
++    d: &DevelopSettings,
++    frame: &Frame,
++    img_rect: &mut Rect,
++    area: Rect,
++    [crop_tool, split, show_before, hovering]: [bool; 4],
++) -> Option<crop::CropView> {
++    if !crop_tool || split || show_before || hovering {
++        return None;
++    }
++    uncropped_texture(app, id)?;
++    let view = crop::crop_view(app, d, frame, &CanvasMap::new(frame, *img_rect));
++    if view.turn.abs() > 1e-4 && app.ui.zoom == Zoom::Fit {
++        let (w, h) = (img_rect.width(), img_rect.height());
++        let (sn, cs) = (view.turn.sin().abs(), view.turn.cos().abs());
++        let f = (area.width() / (w * cs + h * sn)).min(area.height() / (w * sn + h * cs)).min(1.0);
++        *img_rect = Rect::from_center_size(img_rect.center(), img_rect.size() * f);
++    }
++    Some(view)
++}
++
++/// A render of the whole frame without its crop (what the crop tool shows), the loupe's or its
++/// preview.
++fn uncropped_texture(app: &LightcraftApp, id: PhotoId) -> Option<&crate::render::Tex> {
++    [Slot::Main, Slot::Preview].into_iter().find_map(|s| app.renderer.textures.get(&s).filter(|t| t.photo == id && t.look.is_some_and(|l| !l.1)))
++}
++
++/// The crop tool's turned view (LightCraft (mz)): the photo turned under the upright box, dimmed
++/// outside it.
++fn draw_turned(app: &LightcraftApp, p: &egui::Painter, id: PhotoId, map: &CanvasMap, view: &crop::CropView) -> &'static str {
++    let Some(tex) = uncropped_texture(app, id) else { return "none" };
++    let quad = |pts: [Point; 4], tint: Color32| {
++        let mut mesh = egui::epaint::Mesh::with_texture(tex.id());
++        for q in pts {
++            mesh.vertices.push(egui::epaint::Vertex { pos: map.screen(q), uv: pos2(q.x as f32, q.y as f32), color: tint });
++        }
++        mesh.add_triangle(0, 1, 2);
++        mesh.add_triangle(0, 2, 3);
++        mesh
++    };
++    let whole = [Point::new(0.0, 0.0), Point::new(1.0, 0.0), Point::new(1.0, 1.0), Point::new(0.0, 1.0)];
++    p.add(quad(whole, Color32::from_gray(105)));
++    p.add(quad(view.quad, Color32::WHITE));
++    "render"
++}
++
+ /// The hovered look's render over the photo, with its label.
+ fn draw_hover(p: &egui::Painter, t: &Tokens, tex: &crate::render::Tex, label: &str, [img_rect, canvas]: [Rect; 2], badge_top_inset: f32) {
+     let hover_rect = fit_texture_rect(img_rect, tex.size);
+@@ -1383,7 +1471,18 @@ pub(crate) fn zoomed(img: Rect, canvas: Rect) -> bool {
  /// Fit ↔ the chosen click-zoom ratio at the clicked point, a drag pans when zoomed.
  pub(crate) fn click_zoom_and_pan(app: &mut LightcraftApp, resp: &egui::Response, img: Rect, canvas: Rect) {
      let zoomed = zoomed(img, canvas);
@@ -128,7 +246,7 @@ index a86078b..9cf7661 100644
          if let Some(q) = resp.interact_pointer_pos() {
              let u = ((q.x - img.left()) / img.width()).clamp(0.0, 1.0);
              let v = ((q.y - img.top()) / img.height()).clamp(0.0, 1.0);
-@@ -1391,9 +1404,6 @@ pub(crate) fn click_zoom_and_pan(app: &mut LightcraftApp, resp: &egui::Response,
+@@ -1391,9 +1490,6 @@ pub(crate) fn click_zoom_and_pan(app: &mut LightcraftApp, resp: &egui::Response,
          }
          app.ui.zoom = if matches!(app.ui.zoom, Zoom::Fit) { Zoom::Percent(app.ui.click_zoom as f32) } else { Zoom::Fit };
          app.ui.zoom_anim = true;
@@ -138,6 +256,111 @@ index a86078b..9cf7661 100644
      }
      if zoomed && resp.dragged() {
          pan_image(app, canvas, img, resp.drag_delta());
+diff --git a/crates/ui-egui/src/panels/detail/crop.rs b/crates/ui-egui/src/panels/detail/crop.rs
+index ed91f28..6f9a394 100644
+--- a/crates/ui-egui/src/panels/detail/crop.rs
++++ b/crates/ui-egui/src/panels/detail/crop.rs
+@@ -51,7 +51,7 @@ pub(super) fn crop_overlay(
+     // darken outside the crop (the box's corners in screen order: a flipped photo shows its
+     // top-left corner elsewhere)
+     let quad = flipped_corners(&pts, frame.flip_h, frame.flip_v);
+-    if pts.len() == 4 {
++    if pts.len() == 4 && !map.is_turned() {
+         p.add(outside_crop_mesh(map.rect, &quad, Color32::from_black_alpha(150)));
+     }
+     p.add(egui::Shape::closed_line(pts.clone(), Stroke::new(1.0, Color32::WHITE)));
+@@ -169,7 +169,12 @@ pub(super) fn crop_overlay(
+             Some(Gesture::CropRotate { start_angle, a0 }) => {
+                 let c = map.screen(Point::new(0.5, 0.5));
+                 let a = (q - c).angle();
+-                let ang = (start_angle + (a - a0).to_degrees() as f64).clamp(-45.0, 45.0);
++                // in the turned view the photo turns under an upright box, the way the pointer goes
++                let turn = match turned_k(ui.ctx()) {
++                    Some(k) => -f64::from(k),
++                    None => 1.0,
++                };
++                let ang = (start_angle + turn * (a - a0).to_degrees() as f64).clamp(-45.0, 45.0);
+                 shown_angle = (ang * 100.0).round() / 100.0;
+                 let _ = app.run("crop.straighten", json!({"angle": shown_angle}));
+             }
+@@ -618,6 +623,12 @@ fn straighten_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::R
+         let v = b - a;
+         if v.length() > 8.0 {
+             let mut deg = v.y.atan2(v.x).to_degrees() as f64;
++            // in the turned view the line is drawn on the photo as turned: back to its own angle
++            let turned = turned_k(ui.ctx());
++            let current = app.session.active().and_then(|id| app.session.develop_of(id)).map_or(0.0, |d| d.crop.geometry.angle);
++            if let Some(k) = turned {
++                deg += f64::from(k) * current;
++            }
+             // fold to the nearest axis: a line closer to vertical straightens plumb lines
+             while deg > 45.0 {
+                 deg -= 90.0;
+@@ -625,10 +636,63 @@ fn straighten_overlay(app: &mut LightcraftApp, ui: &mut egui::Ui, resp: &egui::R
+             while deg < -45.0 {
+                 deg += 90.0;
+             }
+-            let _ = app.run("crop.straighten", json!({"angle": (-deg * 100.0).round() / 100.0}));
++            let angle = match turned {
++                Some(k) => (f64::from(k) * deg).clamp(-45.0, 45.0),
++                None => -deg,
++            };
++            let _ = app.run("crop.straighten", json!({"angle": (angle * 100.0).round() / 100.0}));
+         }
+         if !held {
+             app.ui.tool.clear();
+         }
+     }
+ }
++
++/// The crop tool's turned view (LightCraft (mz)): how far to turn the view so the crop box stands
++/// upright, and which way the box turns with the angle.
++#[derive(Clone, Copy)]
++pub(crate) struct CropView {
++    /// The view's turn, radians, clockwise on screen.
++    pub(crate) turn: f32,
++    /// +1 when the box turns clockwise on screen as the angle grows, −1 when anticlockwise.
++    pub(crate) k: f32,
++    /// The box's corners, normalized on the frame.
++    pub(crate) quad: [Point; 4],
++}
++
++/// The box's on-screen tilt in `map`, folded to (−45°, 45°] (radians): a flipped photo lists its
++/// corners in another order.
++fn box_tilt(quad: &[Point; 4], map: &CanvasMap) -> f32 {
++    let (a, b) = (map.screen(quad[0]), map.screen(quad[1]));
++    let mut t = (b - a).angle();
++    let q = std::f32::consts::FRAC_PI_2;
++    while t > q / 2.0 {
++        t -= q;
++    }
++    while t <= -q / 2.0 {
++        t += q;
++    }
++    t
++}
++
++/// [`CropView`] for the crop box of `d` (or the box the crop tool shows before the first drag), on
++/// the untouched mapping `map`.
++pub(crate) fn crop_view(app: &LightcraftApp, d: &DevelopSettings, frame: &Frame, map: &CanvasMap) -> CropView {
++    let geometry = app.crop_tool_preview().unwrap_or(d.crop.geometry);
++    let shown = DevelopSettings { crop: lightcraft_develop::Crop { geometry, ..d.crop }, ..d.clone() };
++    let quad = frame_crop_quad(&shown, frame);
++    let mut probe = shown.clone();
++    probe.crop.geometry.angle = 10.0;
++    let k = if box_tilt(&frame_crop_quad(&probe, frame), map) >= 0.0 { 1.0 } else { -1.0 };
++    CropView { turn: -box_tilt(&quad, map), k, quad }
++}
++
++/// The turned crop view's `k` this frame, when the view is turned.
++pub(crate) fn turned_k(ctx: &egui::Context) -> Option<f32> {
++    ctx.data(|d| d.get_temp::<Option<f32>>(egui::Id::unique("mz-crop-turned"))).flatten()
++}
++
++/// Say whether this frame's crop view is turned (and its `k`).
++pub(crate) fn set_turned_k(ctx: &egui::Context, k: Option<f32>) {
++    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("mz-crop-turned"), k));
++}
 diff --git a/crates/ui-egui/src/panels/detail/filmstrip.rs b/crates/ui-egui/src/panels/detail/filmstrip.rs
 index 2f917ce..6c3f368 100644
 --- a/crates/ui-egui/src/panels/detail/filmstrip.rs
@@ -207,6 +430,71 @@ index 2f917ce..6c3f368 100644
  }
  
  /// What a screen reader says for a filmstrip thumbnail: the file, and why there is no picture
+diff --git a/crates/ui-egui/src/panels/detail/geometry.rs b/crates/ui-egui/src/panels/detail/geometry.rs
+index 320bef8..3675586 100644
+--- a/crates/ui-egui/src/panels/detail/geometry.rs
++++ b/crates/ui-egui/src/panels/detail/geometry.rs
+@@ -14,6 +14,9 @@ pub struct CanvasMap {
+     warp: Option<std::sync::Arc<(lightcraft_pipeline::optics::Warp, f64, f64)>>,
+     /// Whether `norm` / `screen` speak a mask's coordinates on the photo ([`CanvasMap::for_mask`]).
+     on_photo: bool,
++    /// A turn of the whole view (radians, clockwise on screen) about a point: the crop tool shows
++    /// the photo turned so its box stands upright (LightCraft (mz)).
++    view: Option<(f32, Pos2)>,
+ }
+ 
+ impl CanvasMap {
+@@ -22,7 +25,15 @@ impl CanvasMap {
+         let (w, h) = ((rect.width() * k).round().max(1.0) as usize, (rect.height() * k).round().max(1.0) as usize);
+         let to_norm = frame.out_to_norm(w, h);
+         let warp = frame.warp.as_ref().filter(|w| w.moves_pixels()).map(|w| std::sync::Arc::new((w.clone(), frame.ow, frame.oh)));
+-        CanvasMap { rect, to_norm, from_norm: to_norm.inverse().unwrap_or(Affine::IDENTITY), k, warp, on_photo: false }
++        CanvasMap { rect, to_norm, from_norm: to_norm.inverse().unwrap_or(Affine::IDENTITY), k, warp, on_photo: false, view: None }
++    }
++    /// This mapping with the whole view turned by `angle` (radians, clockwise on screen) about `centre`.
++    pub(crate) fn turned(&self, angle: f32, centre: Pos2) -> CanvasMap {
++        CanvasMap { view: Some((angle, centre)), ..self.clone() }
++    }
++    /// Whether the view is turned ([`Self::turned`]).
++    pub(crate) fn is_turned(&self) -> bool {
++        self.view.is_some()
+     }
+     /// The mapping for a mask's coordinates: on the photo before lens corrections, Upright and
+     /// Transform (`on_photo`, every mask made now), or an old mask's on the corrected frame.
+@@ -39,6 +50,10 @@ impl CanvasMap {
+         self.for_mask(id.and_then(|id| d.masks.iter().find(|m| m.id == id)).is_none_or(|m| m.on_photo))
+     }
+     pub fn norm(&self, p: Pos2) -> Point {
++        let p = match self.view {
++            Some((a, c)) => turn(p, c, -a),
++            None => p,
++        };
+         let n = self.to_norm.apply(Point::new(((p.x - self.rect.left()) * self.k) as f64, ((p.y - self.rect.top()) * self.k) as f64));
+         match self.warp.as_deref().filter(|_| self.on_photo) {
+             Some((w, ow, oh)) => {
+@@ -63,10 +78,21 @@ impl CanvasMap {
+     /// A point on the displayed frame (normalized) on screen.
+     fn place(&self, n: Point) -> Pos2 {
+         let q = self.from_norm.apply(n);
+-        pos2(self.rect.left() + q.x as f32 / self.k, self.rect.top() + q.y as f32 / self.k)
++        let at = pos2(self.rect.left() + q.x as f32 / self.k, self.rect.top() + q.y as f32 / self.k);
++        match self.view {
++            Some((a, c)) => turn(at, c, a),
++            None => at,
++        }
+     }
+ }
+ 
++/// `p` turned by `a` radians (clockwise on screen) about `c`.
++pub(crate) fn turn(p: Pos2, c: Pos2, a: f32) -> Pos2 {
++    let (s, co) = a.sin_cos();
++    let v = p - c;
++    c + vec2(v.x * co - v.y * s, v.x * s + v.y * co)
++}
++
+ pub(crate) fn fit_rect(area: Rect, aspect: f32, zoom: Zoom, img_px: [usize; 2], ppp: f32, pan: (f32, f32)) -> Rect {
+     let zoom = match zoom {
+         Zoom::Percent(p) if !p.is_finite() || p <= 0.0 => Zoom::Fit,
 diff --git a/crates/ui-egui/src/panels/edit.rs b/crates/ui-egui/src/panels/edit.rs
 index 2bbb312..e2256ab 100644
 --- a/crates/ui-egui/src/panels/edit.rs
