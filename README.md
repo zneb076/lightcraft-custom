@@ -7,6 +7,8 @@ A personal build of [LightCraft](https://github.com/storytold/lightcraft) (MIT /
 ## 📌 คู่มือฉบับย่อ: มีอัปเดตแล้วต้องทำอะไร
 
 > เปิดหน้านี้ได้จากในแอป: **LightCraft (mz) → About** แล้วกดลิงก์ "Custom build: what changed and how updates work"
+>
+> 📝 **แก้อะไรไปจากต้นฉบับบ้าง → [CHANGELOG.md](CHANGELOG.md)** (เปิดจาก About ได้เช่นกัน: ลิงก์ "What (mz) changes")
 
 ### ปกติ: ไม่ต้องทำอะไรเลย
 
@@ -44,12 +46,7 @@ A personal build of [LightCraft](https://github.com/storytold/lightcraft) (MIT /
 
 ## Changes
 
-1. **A single click on the photo no longer zooms.** It only focuses the photo. Double-click, `Z` or Space still toggle the zoom.
-2. **← / → always change the photo**, even right after clicking the photo or adjusting a slider on the right panel (they used to end up resizing the panel). ↑ / ↓ nudge a slider while it's selected.
-3. **⌘C / ⌘V copy and paste the edit settings of the photo shown**, right after clicking the photo or adjusting a slider; no need to click its thumbnail first.
-4. **The delete confirmation answers the keyboard:** Return deletes, Esc cancels.
-5. **The filmstrip shows a count** at the bottom right of the photo area, just above the strip: "12 / 240" (this photo's place / photos shown), plus how many are selected when more than one.
-6. The app is called **LightCraft (mz)** (window title, menu, About, Dock, Start menu), so it's easy to tell apart from the official build. It uses the same catalog and settings as the official app.
+**👉 [CHANGELOG.md](CHANGELOG.md)**: everything this build changes from the official app, in Thai, as a table and by date.
 
 The code changes are in [`patches/`](patches/); the renaming is in [`scripts/rename.sh`](scripts/rename.sh).
 
